@@ -79,6 +79,12 @@ Session summaries are narrative by nature, so `stop.mjs` and `precompact.mjs` st
 
 All hooks are non-fatal — if mem0 is unreachable, Claude Code continues normally.
 
+### Background work
+
+Extraction can take 10–30 s, so `stop.mjs` and `precompact.mjs` hand their input to a detached copy of themselves and return at once. (Claude Code's own `async: true` hooks are killed when a headless `claude -p` run exits, which would lose the summary.) A per-session lock in the state directory keeps overlapping runs from storing the same facts twice.
+
+The latest failure is written to `last-error.json` in the state directory (`hooks/.state/` by default). Check it when summaries stop appearing; a rejected model or key is otherwise invisible. Set `MEM0_HOOK_FOREGROUND=1` to run the work inline while debugging.
+
 ### Deduplication (watermark)
 
 `precompact.mjs` and `stop.mjs` both summarize the transcript, so naively they'd double-write near-identical memories that mem0's own dedup doesn't catch. `watermark.mjs` tracks how many transcript lines each session has already summarized (in `hooks/.state/<session_id>.json`, gitignored; override the directory with `MEM0_STATE_DIR`); each hook only summarizes the delta since the last summary and advances the mark on a successful write. No overlap, nothing lost, no similarity-threshold guessing.
@@ -93,7 +99,7 @@ The hooks therefore prefer **client-side extraction**: when `MEM0_LLM_KEY` is se
 
 Configure via env (baked into the hook commands by `install.mjs`):
 - `MEM0_LLM_KEY` — API key for the extraction LLM (`LITELLM_API_KEY` is accepted as an alias, so a key distributed through a settings `env` block under that name works unchanged). **Without it the hooks fall back** to mem0's server-side extractor steered by the `prompt` field (weaker, no categories, but no credential needed — keeps un-keyed hosts working).
-- `MEM0_LLM_MODEL` — chat model (default `gpt-5.4-mini`).
+- `MEM0_LLM_MODEL` — chat model (default `gpt-6-luna`). GPT-6 and later models are called with `reasoning_effort: low`, because they reject a custom temperature; every other model gets `temperature: 0`.
 - `MEM0_LLM_BASE` — OpenAI-compatible base URL for the extraction LLM (e.g. `https://your-litellm-host/v1`). Required for the client-side path; if unset, the hooks fall back to mem0's server-side extractor.
 
 Install with the key and endpoint: `… MEM0_LLM_KEY=sk-… MEM0_LLM_BASE=https://your-litellm-host/v1 bash` (or `--llm-key=sk-…` / `--llm-base=…`). Use a model that follows instructions tightly and supports JSON output; a dedicated low-rate key scoped to just that model is recommended.

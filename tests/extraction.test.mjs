@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseFacts, groupByCategory, CATEGORIES, summarizeAndStore, EXTRACTION_PROMPT } from "../hooks/extraction.mjs";
+import { parseFacts, groupByCategory, CATEGORIES, summarizeAndStore, EXTRACTION_PROMPT, distill, samplingParams } from "../hooks/extraction.mjs";
 
 test("CATEGORIES matches upstream's five memory categories", () => {
   assert.deepEqual(CATEGORIES, [
@@ -108,4 +108,22 @@ test("summarizeAndStore sends the api key header when configured", async () => {
 
 test("extraction prompt asks for categorized facts", () => {
   for (const c of CATEGORIES) assert.match(EXTRACTION_PROMPT, new RegExp(c));
+});
+
+test("samplingParams: GPT-6 and later get reasoning effort, others temperature 0", () => {
+  for (const m of ["gpt-6-luna", "gpt-6.2-sol", "azure/gpt-6-luna", "gpt-10"]) assert.deepEqual(samplingParams(m), { reasoning_effort: "low" }, m);
+  for (const m of ["gpt-5.4-mini", "azure/gpt-5.4-nano", "gpt-4o", "some-local-model"]) assert.deepEqual(samplingParams(m), { temperature: 0 }, m);
+});
+
+test("distill sends the parameters that fit the default and an overridden model", async () => {
+  const bodies = [];
+  const fetch = async (_url, o) => { bodies.push(JSON.parse(o.body)); return { ok: true, json: async () => ({ choices: [] }) }; };
+  const opts = { apiKey: "k", baseUrl: "http://llm/v1", fetch };
+  await distill([{ role: "user", content: "x" }], opts);
+  await distill([{ role: "user", content: "x" }], { ...opts, model: "gpt-5.4-mini" });
+  assert.equal(bodies[0].model, "gpt-6-luna");
+  assert.equal(bodies[0].reasoning_effort, "low");
+  assert.equal("temperature" in bodies[0], false);
+  assert.equal(bodies[1].temperature, 0);
+  assert.equal("reasoning_effort" in bodies[1], false);
 });

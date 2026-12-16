@@ -49,7 +49,9 @@ export const CATEGORIES = [
 const DEFAULT_CATEGORY = CATEGORIES[0];
 
 
-const DEFAULT_LLM_MODEL = "gpt-5.4-mini";
+const DEFAULT_LLM_MODEL = "gpt-6-luna";
+// gpt-6-luna reasons first: ~9 s typical, 19 s worst of 10 real transcripts.
+const LLM_TIMEOUT_MS = 90_000;
 const MAX_FACTS = 12;
 const MAX_FACT_LEN = 500;
 
@@ -92,10 +94,17 @@ export function groupByCategory(facts) {
   return groups;
 }
 
+// GPT-6 and later reject any temperature but the default with a 400; reasoning
+// effort is their knob. Everything else keeps temperature 0 for repeatability.
+export function samplingParams(model) {
+  return /(^|\/)gpt-([6-9]|\d{2,})/.test(model) ? { reasoning_effort: "low" } : { temperature: 0 };
+}
+
 // Client-side extraction. Returns an array of durable fact strings ([] if none).
 // Throws on transport/HTTP failure so the caller can skip the watermark advance
 // and retry on the next hook.
 export async function distill(messages, { apiKey, model, baseUrl, fetch: fetchImpl = globalThis.fetch } = {}) {
+  model ||= DEFAULT_LLM_MODEL;
   if (!baseUrl) throw new Error("MEM0_LLM_BASE not set");
   const transcript = messages.map((m) => `${m.role}: ${m.content}`).join("\n");
   const res = await fetchImpl(`${baseUrl}/chat/completions`, {
@@ -105,8 +114,8 @@ export async function distill(messages, { apiKey, model, baseUrl, fetch: fetchIm
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: model || DEFAULT_LLM_MODEL,
-      temperature: 0,
+      model,
+      ...samplingParams(model),
       response_format: { type: "json_object" },
       messages: [
         {
@@ -116,7 +125,7 @@ export async function distill(messages, { apiKey, model, baseUrl, fetch: fetchIm
         { role: "user", content: `Conversation to distill:\n\n${transcript}` },
       ],
     }),
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`LLM ${res.status}`);
   const data = await res.json();

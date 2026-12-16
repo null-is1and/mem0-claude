@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startFakeMem0 } from "./helpers/fake-mem0.mjs";
@@ -25,6 +25,7 @@ async function withMem0(opts, fn) {
     return await fn(mem0, {
       MEM0_HOST: mem0.host, MEM0_USER_ID: "doug", MEM0_API_KEY: "k-hook",
       MEM0_LLM_KEY: "", MEM0_LLM_BASE: "", MEM0_STATE_DIR: stateDir,
+      MEM0_HOOK_FOREGROUND: "1", MEM0_HOOK_WORKER: "", MEM0_LLM_MODEL: "",
     });
   } finally {
     await mem0.close();
@@ -140,4 +141,51 @@ test("MEM0_LLM_KEY still wins over LITELLM_API_KEY when both are set", () =>
       { ...env, MEM0_LLM_KEY: "mk-2", LITELLM_API_KEY: "lk-1", MEM0_LLM_BASE: `${mem0.host}/v1` });
     const llm = mem0.requests.find((r) => r.path === "/v1/chat/completions");
     assert.equal(llm.headers.authorization, "Bearer mk-2");
+  }));
+
+async function until(check, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = await check();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return null;
+}
+const adds = (mem0) => mem0.requests.filter((r) => r.method === "POST" && r.path === "/memories");
+const llmCalls = (mem0) => mem0.requests.filter((r) => r.path === "/v1/chat/completions");
+const facts = [{ text: "coeus runs the sync timer", category: "project_knowledge" }];
+
+for (const file of ["stop.mjs", "precompact.mjs"]) {
+  test(`${file} returns before a slow model answers, and the detached worker still saves`, () =>
+    withMem0({ llmFacts: facts, llmDelayMs: 3000 }, async (mem0, env) => {
+      const t0 = Date.now();
+      const { code } = await runHook(file, { transcript_path: await transcript(conversation), session_id: `bg-${file}`, cwd: "/x/p" },
+        { ...env, MEM0_HOOK_FOREGROUND: "", MEM0_LLM_KEY: "k", MEM0_LLM_BASE: `${mem0.host}/v1` });
+      assert.equal(code, 0);
+      assert.ok(Date.now() - t0 < 2500, "hook did not wait for the model");
+      assert.equal(adds(mem0).length, 0);
+      assert.ok(await until(() => adds(mem0).length === 1), "worker stored the summary after the hook exited");
+    }));
+}
+
+test("overlapping hooks of one session summarize the same lines once", () =>
+  withMem0({ llmFacts: facts, llmDelayMs: 800 }, async (mem0, env) => {
+    const input = { transcript_path: await transcript(conversation), session_id: "overlap", cwd: "/x/p" };
+    const e = { ...env, MEM0_LLM_KEY: "k", MEM0_LLM_BASE: `${mem0.host}/v1` };
+    await Promise.all([runHook("stop.mjs", input, e), runHook("stop.mjs", input, e), runHook("precompact.mjs", input, e)]);
+    assert.equal(llmCalls(mem0).length, 1);
+    assert.equal(adds(mem0).length, 1);
+  }));
+
+test("a rejected model call leaves the watermark alone and records the error", () =>
+  withMem0({ llmStatus: 400 }, async (mem0, env) => {
+    const input = { transcript_path: await transcript(conversation), session_id: "rejected", cwd: "/x/p" };
+    const e = { ...env, MEM0_LLM_KEY: "k", MEM0_LLM_BASE: `${mem0.host}/v1` };
+    assert.equal((await runHook("stop.mjs", input, e)).code, 0);
+    assert.equal((await runHook("stop.mjs", input, e)).code, 0);
+    assert.equal(llmCalls(mem0).length, 2, "the same lines are retried");
+    assert.equal(adds(mem0).length, 0);
+    const last = JSON.parse(await readFile(join(env.MEM0_STATE_DIR, "last-error.json"), "utf-8"));
+    assert.equal(last.error, "LLM 400");
   }));
