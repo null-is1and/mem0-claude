@@ -7,7 +7,7 @@ import { resolve, dirname } from "node:path";
 
 // Override with MEM0_STATE_DIR (tests, or a shared location on hosts that mount
 // the hooks read-only).
-const STATE_DIR =
+export const STATE_DIR =
   process.env.MEM0_STATE_DIR || resolve(dirname(new URL(import.meta.url).pathname), ".state");
 
 function stateFile(sessionId) {

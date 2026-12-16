@@ -3,7 +3,7 @@
 // end-to-end over real HTTP.
 import { createServer } from "node:http";
 
-export async function startFakeMem0({ searchResults = [], llmFacts = null } = {}) {
+export async function startFakeMem0({ searchResults = [], llmFacts = null, llmDelayMs = 0, llmStatus = 200 } = {}) {
   const requests = [];
   const server = createServer((req, res) => {
     let raw = "";
@@ -21,7 +21,9 @@ export async function startFakeMem0({ searchResults = [], llmFacts = null } = {}
       if (url.pathname === "/search") return res.end(JSON.stringify({ results: searchResults }));
       // Doubles as an OpenAI-compatible extraction LLM when llmFacts is given.
       if (url.pathname === "/v1/chat/completions") {
-        return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ facts: llmFacts || [] }) } }] }));
+        res.statusCode = llmStatus;
+        const reply = JSON.stringify({ choices: [{ message: { content: JSON.stringify({ facts: llmFacts || [] }) } }] });
+        return setTimeout(() => res.end(reply), llmDelayMs);
       }
       if (url.pathname === "/entities") return res.end(JSON.stringify([{ id: "doug", type: "user" }]));
       res.end(JSON.stringify({ results: [], ok: true }));

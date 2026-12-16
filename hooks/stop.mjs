@@ -5,6 +5,7 @@
 import { readFile } from "node:fs/promises";
 import { getWatermark, setWatermark } from "./watermark.mjs";
 import { summarizeAndStore } from "./extraction.mjs";
+import { runHook, withSessionLock } from "./background.mjs";
 import { projectAgentId, expirationDate, summaryTtlDays } from "../lib/scope.mjs";
 
 const MEM0_HOST = process.env.MEM0_HOST;
@@ -57,75 +58,60 @@ function extractText(entry) {
   return null;
 }
 
-async function main() {
-  let input;
-  try {
-    const chunks = [];
-    for await (const chunk of process.stdin) chunks.push(chunk);
-    input = JSON.parse(Buffer.concat(chunks).toString());
-  } catch {
-    process.exit(0);
-  }
-
+async function summarize(input) {
   const transcriptPath = input.transcript_path;
-  if (!transcriptPath) process.exit(0);
+  if (!transcriptPath) return;
 
-  try {
-    const raw = await readFile(transcriptPath, "utf-8");
-    const lines = raw.trim().split("\n");
+  const raw = await readFile(transcriptPath, "utf-8");
+  const lines = raw.trim().split("\n");
 
-    // Only summarize transcript lines not already covered by an earlier
-    // summary this session (e.g. a prior PreCompact), so we don't duplicate.
-    const prevLines = await getWatermark(input.session_id);
-    const newLines = lines.slice(prevLines);
+  // Only summarize transcript lines not already covered by an earlier
+  // summary this session (e.g. a prior PreCompact), so we don't duplicate.
+  const prevLines = await getWatermark(input.session_id);
+  const newLines = lines.slice(prevLines);
 
-    const messages = [];
-    for (const line of newLines) {
-      try {
-        const entry = JSON.parse(line);
-        const text = extractText(entry);
-        if (text && !isNoise(text)) {
-          messages.push({
-            role: entry.type === "user" ? "user" : "assistant",
-            content: text.slice(0, 300),
-          });
-        }
-      } catch {
-        continue;
+  const messages = [];
+  for (const line of newLines) {
+    try {
+      const entry = JSON.parse(line);
+      const text = extractText(entry);
+      if (text && !isNoise(text)) {
+        messages.push({
+          role: entry.type === "user" ? "user" : "assistant",
+          content: text.slice(0, 300),
+        });
       }
+    } catch {
+      continue;
     }
-
-    if (messages.length < MIN_MESSAGES) process.exit(0);
-
-    const selected = messages.slice(-MAX_MESSAGES);
-    const projectName = (input.cwd || "").split("/").pop() || "unknown";
-
-    // Distill the conversation to durable facts and store them. With a key this
-    // runs client-side (our prompt is the only instruction); without one it
-    // falls back to mem0's server-side extractor steered by the prompt field.
-    const { ok } = await summarizeAndStore({
-      host: MEM0_HOST,
-      llmKey: MEM0_LLM_KEY,
-      messages: selected,
-      userId: MEM0_USER_ID,
-      agentId: projectAgentId(input.cwd),
-      runId: input.session_id,
-      expirationDate: expirationDate(summaryTtlDays()),
-      metadata: {
-        type: "session_summary",
-        project: projectName,
-        session_id: input.session_id,
-      },
-    });
-
-    // Advance the watermark only on success, so a failed write is retried
-    // (and re-covered) by the next hook rather than silently lost.
-    if (ok) await setWatermark(input.session_id, lines.length);
-  } catch {
-    // Non-fatal
   }
 
-  process.exit(0);
+  if (messages.length < MIN_MESSAGES) return;
+
+  const selected = messages.slice(-MAX_MESSAGES);
+  const projectName = (input.cwd || "").split("/").pop() || "unknown";
+
+  // Distill the conversation to durable facts and store them. With a key this
+  // runs client-side (our prompt is the only instruction); without one it
+  // falls back to mem0's server-side extractor steered by the prompt field.
+  const { ok } = await summarizeAndStore({
+    host: MEM0_HOST,
+    llmKey: MEM0_LLM_KEY,
+    messages: selected,
+    userId: MEM0_USER_ID,
+    agentId: projectAgentId(input.cwd),
+    runId: input.session_id,
+    expirationDate: expirationDate(summaryTtlDays()),
+    metadata: {
+      type: "session_summary",
+      project: projectName,
+      session_id: input.session_id,
+    },
+  });
+
+  // Advance the watermark only on success, so a failed write is retried
+  // (and re-covered) by the next hook rather than silently lost.
+  if (ok) await setWatermark(input.session_id, lines.length);
 }
 
-main();
+await runHook(import.meta.url, (input) => withSessionLock(input.session_id, () => summarize(input)));
