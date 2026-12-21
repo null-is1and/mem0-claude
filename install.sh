@@ -37,7 +37,7 @@ curl -fsSL "https://github.com/${REPO}/archive/refs/heads/${BRANCH}.tar.gz" \
   | tar xz -C "${TMP}" --strip-components=1
 
 # Copy runtime files (MCP server, installer, hooks) into place.
-cp -R "${TMP}/server.mjs" "${TMP}/install.mjs" "${TMP}/package.json" "${TMP}/lib" "${TMP}/hooks" "${DEST}/"
+cp -R "${TMP}/server.mjs" "${TMP}/install.mjs" "${TMP}/package.json" "${TMP}/package-lock.json" "${TMP}/lib" "${TMP}/hooks" "${DEST}/"
 
 ( cd "${DEST}" && npm install --silent --no-audit --no-fund )
 
