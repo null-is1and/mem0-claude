@@ -2,6 +2,7 @@
 // UserPromptSubmit hook — searches mem0 for context relevant to the user's message
 
 import { clientFromEnv } from "../lib/client.mjs";
+import { contextOutput } from "../lib/hook-output.mjs";
 
 const MIN_QUERY_LENGTH = 20;
 const MAX_RESULTS = 5;
@@ -49,7 +50,7 @@ async function main() {
     const lines = relevant.map((m) => `- ${m.memory}`).join("\n");
     const context = `[mem0 context] Relevant memories:\n${lines}`;
 
-    console.log(JSON.stringify({ additionalContext: context }));
+    console.log(contextOutput("UserPromptSubmit", context));
   } catch {
     console.log(JSON.stringify({}));
   }
