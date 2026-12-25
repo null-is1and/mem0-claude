@@ -3,6 +3,7 @@
 
 import { clientFromEnv } from "../lib/client.mjs";
 import { projectAgentId } from "../lib/scope.mjs";
+import { contextOutput } from "../lib/hook-output.mjs";
 
 const MAX_MEMORIES = 20;
 
@@ -68,7 +69,7 @@ async function main() {
 
     const context = `# mem0 Cross-Session Memory\n\nThe following memories were retrieved from previous sessions:\n\n${lines}\n\nUse these for context. Do not repeat them back to the user unless asked.`;
 
-    console.log(JSON.stringify({ additionalContext: context }));
+    console.log(contextOutput("SessionStart", context));
   } catch {
     console.log(JSON.stringify({}));
   }

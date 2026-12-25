@@ -18,6 +18,14 @@ function runHook(file, input, env) {
   });
 }
 
+// Claude Code only injects context nested in hookSpecificOutput with the matching
+// event name. A bare top-level additionalContext is silently ignored.
+function injectedContext(out, event) {
+  assert.equal(out.additionalContext, undefined, "top-level additionalContext is ignored by Claude Code");
+  assert.equal(out.hookSpecificOutput?.hookEventName, event);
+  return out.hookSpecificOutput.additionalContext;
+}
+
 async function withMem0(opts, fn) {
   const mem0 = await startFakeMem0(opts);
   const stateDir = await mkdtemp(join(tmpdir(), "mem0-state-"));
@@ -35,7 +43,7 @@ async function withMem0(opts, fn) {
 test("context hook searches with identity in filters, includes a project-scoped query, and sends the api key", () =>
   withMem0({ searchResults: [{ id: "1", memory: "remembered thing", score: 0.9 }] }, async (mem0, env) => {
     const { out } = await runHook("context.mjs", { source: "startup", cwd: "/x/my-proj" }, env);
-    assert.match(out.additionalContext, /remembered thing/);
+    assert.match(injectedContext(out, "SessionStart"), /remembered thing/);
     const searches = mem0.requests.filter((r) => r.path === "/search");
     assert.ok(searches.length >= 3);
     for (const s of searches) {
@@ -56,7 +64,7 @@ test("context hook does nothing for non-startup sources", () =>
 test("prompt hook reads the `prompt` field, filters via filters, and applies the score threshold server-side", () =>
   withMem0({ searchResults: [{ id: "1", memory: "relevant memory", score: 0.8 }] }, async (mem0, env) => {
     const { out } = await runHook("prompt.mjs", { prompt: "how is the mem0 server deployed on ceto?", cwd: "/x/p" }, env);
-    assert.match(out.additionalContext, /relevant memory/);
+    assert.match(injectedContext(out, "UserPromptSubmit"), /relevant memory/);
     const s = mem0.requests[0];
     assert.equal(s.path, "/search");
     assert.deepEqual(s.body, { query: "how is the mem0 server deployed on ceto?", filters: { user_id: "doug" }, top_k: 5, threshold: 0.4 });
@@ -65,7 +73,7 @@ test("prompt hook reads the `prompt` field, filters via filters, and applies the
 test("prompt hook still accepts the legacy user_message field", () =>
   withMem0({ searchResults: [{ id: "1", memory: "m", score: 0.8 }] }, async (mem0, env) => {
     const { out } = await runHook("prompt.mjs", { user_message: "a sufficiently long legacy message here" }, env);
-    assert.match(out.additionalContext, /m/);
+    assert.match(injectedContext(out, "UserPromptSubmit"), /m/);
   }));
 
 test("prompt hook skips short prompts and slash commands", () =>

@@ -66,7 +66,7 @@ Hook summaries also carry `metadata.category` — one of upstream's `project_kno
 
 | Hook | Event | What it does |
 |-|-|-|
-| `context.mjs` | SessionStart | Searches mem0 for project-relevant memories, injects as `additionalContext` |
+| `context.mjs` | SessionStart | Searches mem0 for project-relevant memories, injects as `hookSpecificOutput.additionalContext` |
 | `prompt.mjs` | UserPromptSubmit | Searches memories relevant to each prompt (skips short/command prompts, server-side `threshold` 0.4) |
 | `precompact.mjs` | PreCompact | Summarizes the conversation before compaction so knowledge isn't lost |
 | `stop.mjs` | Stop | Extracts decisions, outcomes, and discoveries at session end |
