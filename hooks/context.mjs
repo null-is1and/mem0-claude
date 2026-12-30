@@ -4,8 +4,7 @@
 import { clientFromEnv } from "../lib/client.mjs";
 import { projectAgentId } from "../lib/scope.mjs";
 import { contextOutput } from "../lib/hook-output.mjs";
-
-const MAX_MEMORIES = 20;
+import { pickMemories, newestFirst, formatMemories } from "../lib/recall.mjs";
 
 async function main() {
   let input;
@@ -27,45 +26,33 @@ async function main() {
   try {
     const mem0 = clientFromEnv(process.env, { timeoutMs: 5000 });
 
-    // Personal (user-scoped) queries plus one project-scoped query so memories
-    // the hooks wrote for this repo (agent_id) surface even when their text
-    // doesn't mention the project by name.
-    const queries = [
-      { query: `${projectName} architecture conventions setup` },
-      { query: "recent decisions and session context" },
-      { query: "user preferences and workflow patterns" },
-      { query: "project conventions decisions gotchas", agentId: projectAgentId(input.cwd) },
-    ];
+    const projectId = projectAgentId(input.cwd);
+    const results = (request) => request.then((data) => data.results || []).catch(() => []);
 
-    const seen = new Set();
-    const memories = [];
+    // mem0 cannot sort or filter by date, so the project's memories are listed and sorted here.
+    const [project, topic, ways] = await Promise.all([
+      results(mem0.list({ agentId: projectId, topK: 1000 })),
+      results(mem0.search({ query: `${projectName} architecture conventions setup`, topK: 15, threshold: 0.45 })),
+      results(
+        mem0.search({
+          query: "how the user likes work done: approval, pull requests, reviews, communication",
+          filters: { category: { in: ["workflows"] } },
+          topK: 15,
+        })
+      ),
+    ]);
 
-    for (const q of queries) {
-      let data;
-      try {
-        data = await mem0.search({ ...q, topK: 10 });
-      } catch {
-        continue;
-      }
-      for (const m of data.results || []) {
-        if (!seen.has(m.id)) {
-          seen.add(m.id);
-          memories.push(m);
-        }
-      }
-    }
+    const groups = pickMemories([
+      { title: "Newest from this project", limit: 6, memories: newestFirst(project) },
+      { title: `Related to ${projectName}`, limit: 5, memories: topic },
+      { title: "How the user works (a choice made in another project is not a rule here)", limit: 4, memories: ways },
+    ]);
+    const lines = formatMemories(groups, projectId);
 
-    if (memories.length === 0) {
+    if (!lines) {
       console.log(JSON.stringify({}));
       process.exit(0);
     }
-
-    memories.sort((a, b) => (b.score || 0) - (a.score || 0));
-
-    const lines = memories
-      .slice(0, MAX_MEMORIES)
-      .map((m, i) => `${i + 1}. ${m.memory}`)
-      .join("\n");
 
     const context = `# mem0 Cross-Session Memory\n\nThe following memories were retrieved from previous sessions:\n\n${lines}\n\nUse these for context. Do not repeat them back to the user unless asked.`;
 

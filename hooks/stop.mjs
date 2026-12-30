@@ -7,6 +7,7 @@ import { getWatermark, setWatermark } from "./watermark.mjs";
 import { summarizeAndStore } from "./extraction.mjs";
 import { runHook, withSessionLock } from "./background.mjs";
 import { projectAgentId, expirationDate, summaryTtlDays } from "../lib/scope.mjs";
+import { messageFrom } from "../lib/transcript.mjs";
 
 const MEM0_HOST = process.env.MEM0_HOST;
 const MEM0_USER_ID = process.env.MEM0_USER_ID || "claude-code";
@@ -22,40 +23,10 @@ const NOISE_PATTERNS = [
   /^(let me|i'll|now let me|checking|looking)/i,
 ];
 
-// Markers injected by the SessionStart/UserPromptSubmit hooks — if a message
-// contains these, it's echoed mem0 context, not original conversation.
-const ECHO_MARKERS = [
-  "mem0 Cross-Session Memory",
-  "memories were retrieved from previous sessions",
-  "[mem0 context] Relevant memories",
-];
-
 function isNoise(text) {
   const trimmed = text.trim();
   if (trimmed.length < 15) return true;
-  if (ECHO_MARKERS.some((m) => trimmed.includes(m))) return true;
   return NOISE_PATTERNS.some((p) => p.test(trimmed));
-}
-
-function extractText(entry) {
-  if (entry.type === "user" && entry.message?.content) {
-    const text =
-      typeof entry.message.content === "string"
-        ? entry.message.content
-        : entry.message.content
-            .filter((b) => b.type === "text")
-            .map((b) => b.text)
-            .join(" ");
-    return text.trim();
-  }
-  if (entry.type === "assistant" && entry.message?.content) {
-    const text = entry.message.content
-      .filter((b) => b.type === "text")
-      .map((b) => b.text)
-      .join(" ");
-    return text.trim();
-  }
-  return null;
 }
 
 async function summarize(input) {
@@ -74,11 +45,11 @@ async function summarize(input) {
   for (const line of newLines) {
     try {
       const entry = JSON.parse(line);
-      const text = extractText(entry);
-      if (text && !isNoise(text)) {
+      const message = messageFrom(entry);
+      if (message && !isNoise(message.text)) {
         messages.push({
-          role: entry.type === "user" ? "user" : "assistant",
-          content: text.slice(0, 300),
+          role: message.role,
+          content: message.text.slice(0, 300),
         });
       }
     } catch {

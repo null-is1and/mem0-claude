@@ -66,12 +66,14 @@ Hook summaries also carry `metadata.category` — one of upstream's `project_kno
 
 | Hook | Event | What it does |
 |-|-|-|
-| `context.mjs` | SessionStart | Searches mem0 for project-relevant memories, injects as `hookSpecificOutput.additionalContext` |
+| `context.mjs` | SessionStart | Collects memories about the project and how the user works, injects as `hookSpecificOutput.additionalContext` |
 | `prompt.mjs` | UserPromptSubmit | Searches memories relevant to each prompt (skips short/command prompts, server-side `threshold` 0.4) |
 | `precompact.mjs` | PreCompact | Summarizes the conversation before compaction so knowledge isn't lost |
 | `stop.mjs` | Stop | Extracts decisions, outcomes, and discoveries at session end |
 
-`context.mjs` runs three user-scoped queries plus one project-scoped (`agent_id`) query so memories written for the current repo surface even when their text doesn't name it.
+`context.mjs` fills three groups, each with its own limit: the 6 newest memories written in the current project (`agent_id`), 5 related to the project's name, and 4 about how the user works (category `workflows`). Near-duplicates are skipped. There is no overall ranking by score: scores of different queries don't compare, and a cutoff was found to drop useful memories before useless ones.
+
+`stop.mjs` and `precompact.mjs` read only what the user typed and what the assistant said. Skill instructions, messages from other sessions, task notifications and compaction summaries also arrive in the user role; they are left out, so a skill's way of working is not stored as the user's preference.
 
 ### Expiry
 
