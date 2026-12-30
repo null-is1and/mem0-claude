@@ -7,46 +7,12 @@ import { getWatermark, setWatermark } from "./watermark.mjs";
 import { summarizeAndStore } from "./extraction.mjs";
 import { runHook, withSessionLock } from "./background.mjs";
 import { projectAgentId, expirationDate, summaryTtlDays } from "../lib/scope.mjs";
+import { messageFrom } from "../lib/transcript.mjs";
 
 const MEM0_HOST = process.env.MEM0_HOST;
 const MEM0_USER_ID = process.env.MEM0_USER_ID || "claude-code";
 // claude-config distributes the LiteLLM key as LITELLM_API_KEY; accept both names.
 const MEM0_LLM_KEY = process.env.MEM0_LLM_KEY || process.env.LITELLM_API_KEY;
-
-// Markers injected by the SessionStart/UserPromptSubmit hooks — if a message
-// contains these, it's echoed mem0 context, not original conversation.
-const ECHO_MARKERS = [
-  "mem0 Cross-Session Memory",
-  "memories were retrieved from previous sessions",
-  "[mem0 context] Relevant memories",
-];
-
-function isEchoedContext(text) {
-  return ECHO_MARKERS.some((m) => text.includes(m));
-}
-
-function extractText(entry) {
-  if (entry.type === "user" && entry.message?.content) {
-    const text =
-      typeof entry.message.content === "string"
-        ? entry.message.content
-        : entry.message.content
-            .filter((b) => b.type === "text")
-            .map((b) => b.text)
-            .join(" ");
-    const trimmed = text.trim();
-    if (isEchoedContext(trimmed)) return null;
-    return trimmed;
-  }
-  if (entry.type === "assistant" && entry.message?.content) {
-    const text = entry.message.content
-      .filter((b) => b.type === "text")
-      .map((b) => b.text)
-      .join(" ");
-    return text.trim();
-  }
-  return null;
-}
 
 async function summarize(input) {
   const transcriptPath = input.transcript_path;
@@ -64,11 +30,11 @@ async function summarize(input) {
   for (const line of newLines) {
     try {
       const entry = JSON.parse(line);
-      const text = extractText(entry);
-      if (text && text.length > 20) {
+      const message = messageFrom(entry);
+      if (message && message.text.length > 20) {
         messages.push({
-          role: entry.type === "user" ? "user" : "assistant",
-          content: text.slice(0, 300),
+          role: message.role,
+          content: message.text.slice(0, 300),
         });
       }
     } catch {

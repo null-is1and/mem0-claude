@@ -127,3 +127,13 @@ test("distill sends the parameters that fit the default and an overridden model"
   assert.equal(bodies[1].temperature, 0);
   assert.equal("reasoning_effort" in bodies[1], false);
 });
+
+test("distill opts out of the proxy's response cache", async () => {
+  let sent;
+  const fetchImpl = async (_url, init) => {
+    sent = JSON.parse(init.body);
+    return new Response(JSON.stringify({ choices: [{ message: { content: '{"facts":[]}' } }] }));
+  };
+  await distill([{ role: "user", content: "x" }], { apiKey: "k", baseUrl: "http://llm", fetch: fetchImpl });
+  assert.deepEqual(sent.cache, { "no-cache": true, "no-store": true });
+});

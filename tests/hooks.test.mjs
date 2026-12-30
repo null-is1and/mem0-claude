@@ -40,18 +40,21 @@ async function withMem0(opts, fn) {
   }
 }
 
-test("context hook searches with identity in filters, includes a project-scoped query, and sends the api key", () =>
-  withMem0({ searchResults: [{ id: "1", memory: "remembered thing", score: 0.9 }] }, async (mem0, env) => {
+test("context hook lists the project's memories, searches with identity in filters, and sends the api key", () =>
+  withMem0({ searchResults: [{ id: "1", memory: "remembered thing", score: 0.9, created_at: "2026-12-01T00:00:00Z" }] }, async (mem0, env) => {
     const { out } = await runHook("context.mjs", { source: "startup", cwd: "/x/my-proj" }, env);
-    assert.match(injectedContext(out, "SessionStart"), /remembered thing/);
+    const text = injectedContext(out, "SessionStart");
+    assert.match(text, /mem0 Cross-Session Memory/, "the summarizers recognise echoed context by this title");
+    assert.equal(text.match(/remembered thing/g).length, 1, "found by two searches, shown once");
+    const list = mem0.requests.find((r) => r.path === "/memories");
+    assert.equal(list.query.agent_id, "project:my-proj");
     const searches = mem0.requests.filter((r) => r.path === "/search");
-    assert.ok(searches.length >= 3);
+    assert.equal(searches.length, 2);
     for (const s of searches) {
       assert.equal(s.body.user_id, undefined, "top-level user_id is deprecated");
       assert.equal(s.body.filters.user_id, "doug");
-      assert.equal(s.headers["x-api-key"], "k-hook");
     }
-    assert.ok(searches.some((s) => s.body.filters.agent_id === "project:my-proj"), "one query is project-scoped");
+    for (const r of mem0.requests) assert.equal(r.headers["x-api-key"], "k-hook");
   }));
 
 test("context hook does nothing for non-startup sources", () =>
@@ -197,3 +200,16 @@ test("a rejected model call leaves the watermark alone and records the error", (
     const last = JSON.parse(await readFile(join(env.MEM0_STATE_DIR, "last-error.json"), "utf-8"));
     assert.equal(last.error, "LLM 400");
   }));
+
+for (const hook of ["stop.mjs", "precompact.mjs"]) {
+  test(`${hook} does not send skill instructions to the extraction model, and names the project`, () =>
+    withMem0({ llmFacts: [] }, async (mem0, env) => {
+      const skill = { type: "user", isMeta: true, message: { content: "Base directory for this skill: /s Dispatch a fresh implementer per task" } };
+      const path = await transcript([skill, ...conversation, ...conversation]);
+      await runHook(hook, { transcript_path: path, session_id: `s-${hook}`, cwd: "/x/my-proj" }, { ...env, MEM0_LLM_KEY: "k", MEM0_LLM_BASE: `${mem0.host}/v1` });
+      const sent = mem0.requests.find((r) => r.path === "/v1/chat/completions").body.messages[1].content;
+      assert.doesNotMatch(sent, /fresh implementer/);
+      assert.match(sent, /pgvector base image/);
+      assert.match(sent, /^Project: my-proj\n/);
+    }));
+}

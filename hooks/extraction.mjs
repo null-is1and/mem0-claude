@@ -30,6 +30,11 @@ EXCLUDE entirely (never return these):
 - Transient state (counts, baselines, "76 entries", "returned 502", task progress)
 - Tool/command output summaries and pleasantries
 
+PREFERENCES AND CHOICES:
+- Write "the user prefers" only for something the user stated themself as a general rule ("always", "from now on", "I like").
+- A choice made for one piece of work belongs to that project: say which project and why, never as a general preference. How to carry out a plan (subagents or this session, one or several pull requests) is such a choice; leave it out once the work is done.
+- Approving a step is not a preference. Neither is the way of working that a tool, a skill or the assistant follows.
+
 Tag each fact with exactly one category:
 - project_knowledge: how a system/repo/infra is built or laid out
 - decisions_and_constraints: choices made, and the reasons or limits behind them
@@ -103,7 +108,7 @@ export function samplingParams(model) {
 // Client-side extraction. Returns an array of durable fact strings ([] if none).
 // Throws on transport/HTTP failure so the caller can skip the watermark advance
 // and retry on the next hook.
-export async function distill(messages, { apiKey, model, baseUrl, fetch: fetchImpl = globalThis.fetch } = {}) {
+export async function distill(messages, { apiKey, model, baseUrl, project, fetch: fetchImpl = globalThis.fetch } = {}) {
   model ||= DEFAULT_LLM_MODEL;
   if (!baseUrl) throw new Error("MEM0_LLM_BASE not set");
   const transcript = messages.map((m) => `${m.role}: ${m.content}`).join("\n");
@@ -117,12 +122,16 @@ export async function distill(messages, { apiKey, model, baseUrl, fetch: fetchIm
       model,
       ...samplingParams(model),
       response_format: { type: "json_object" },
+      // LiteLLM: never answer from its cache. A semantic cache compares whole prompts, and ours
+      // are mostly the same instructions, so it returns facts from another conversation. A
+      // no-cache flag on the key is not enough: LiteLLM 1.114 ignores it.
+      cache: { "no-cache": true, "no-store": true },
       messages: [
         {
           role: "system",
           content: `${EXTRACTION_PROMPT}\n\nReturn a JSON object of the form {"facts": [{"text": "fact one", "category": "workflows"}]}. Each fact is a single self-contained sentence with one category from: ${CATEGORIES.join(", ")}. If nothing durable, return {"facts": []}.`,
         },
-        { role: "user", content: `Conversation to distill:\n\n${transcript}` },
+        { role: "user", content: `${project ? `Project: ${project}\n` : ""}Conversation to distill:\n\n${transcript}` },
       ],
     }),
     signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
@@ -160,7 +169,7 @@ export async function summarizeAndStore({
   // base URL (no LLM endpoint is hardcoded in this public repo); otherwise we
   // fall through to the server-side extractor below.
   if (llmKey && llmBase) {
-    const facts = await distill(messages, { apiKey: llmKey, model: llmModel, baseUrl: llmBase, fetch: fetchImpl });
+    const facts = await distill(messages, { apiKey: llmKey, model: llmModel, baseUrl: llmBase, project: metadata?.project, fetch: fetchImpl });
     if (facts.length === 0) return { ok: true, stored: 0 }; // processed; nothing durable
     for (const [category, texts] of Object.entries(groupByCategory(facts))) {
       await mem0.add({
