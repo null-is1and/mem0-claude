@@ -123,8 +123,9 @@ export async function distill(messages, { apiKey, model, baseUrl, project, fetch
       ...samplingParams(model),
       response_format: { type: "json_object" },
       // LiteLLM: never answer from its cache. A semantic cache compares whole prompts, and ours
-      // are mostly the same instructions, so it returns facts from another conversation. A
-      // no-cache flag on the key is not enough: LiteLLM 1.114 ignores it.
+      // are mostly the same instructions, so it returns facts from another conversation. The
+      // key can turn the cache off too, but only as metadata {"cache": {"no-cache": true}};
+      // a top-level {"no-cache": true} is silently ignored. So every request asks for itself.
       cache: { "no-cache": true, "no-store": true },
       messages: [
         {
